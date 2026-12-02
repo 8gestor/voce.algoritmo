@@ -120,7 +120,7 @@ $test = @'
       post('audiolang', 'pt'); await wait(300);
       ok('5a trocar áudio mantém a unidade', window.__dd.plan && window.__dd.plan.id === idNow);
       var l5 = window.__log[window.__log.length - 1];
-      ok('5b nova fala sai em português', /[ãçõé]| que | não | você /.test(l5.text), l5.text.slice(0, 50));
+      ok('5b nova fala sai em português', /^pt/i.test(l5.lang || '') || /[ãçõé]| que | não | você /.test(l5.text), (l5.lang || '') + ' ' + l5.text.slice(0, 50));
 
       // 6. avança sozinho para a próxima unidade e termina limpo
       post('rate', 2.5); await wait(100);

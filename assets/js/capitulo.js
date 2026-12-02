@@ -68,13 +68,28 @@
         link.rel = 'stylesheet';
         link.href = 'assets/css/narracao.css';
         document.head.appendChild(link);
+    })();
 
+    /* A tradução EN só é baixada quando alguém lê ou ouve em inglês (quem lê em PT não paga esse peso). */
+    let enStage = 0;                   // 0 = não pedida, 1 = baixando, 2 = pronta (ou capítulo sem tradução)
+    const enWaiters = [];
+    function needEn(cb) {
+        if (enStage === 2) { if (cb) cb(); return; }
+        if (cb) enWaiters.push(cb);
+        if (enStage === 1) return;
+        enStage = 1;
+        const done = () => { enStage = 2; enWaiters.splice(0).forEach((f) => f()); };
         const script = document.createElement('script');
         script.src = 'assets/i18n/en/' + pageKey + '.js';
-        script.onload = () => { applyReadLanguage(); };
-        script.onerror = () => { /* capítulo ainda sem tradução: fica em PT */ };
+        script.onload = done;
+        script.onerror = done;         // capítulo ainda sem tradução: fica em PT
         document.head.appendChild(script);
-    })();
+    }
+    if (state.readLang === 'en' || state.audioLang === 'en') needEn(() => { applyReadLanguage(); });
+
+    // Rolagem suave só quando ajuda: não em velocidade alta nem se o aparelho pede menos movimento.
+    const reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+    function scrollMode() { return (reduceMotion.matches || state.rate >= 1.6) ? 'instant' : 'smooth'; }   // 'instant', não 'auto': o CSS dos capítulos já define smooth
 
     const units = new Map();     // id -> { el, pt }
     document.querySelectorAll('[data-id]').forEach((el) => {
@@ -92,6 +107,7 @@
         ping('lang');                                    // estatísticas: mudar de idioma não conta como leitura
         root.lang = state.readLang === 'en' ? 'en' : 'pt-BR';
         units.forEach((u, id) => {
+            u.nw = null;                                 // contagem de palavras muda com o idioma
             if (u.wrapped) return;                       // unidade em narração é refeita por refresh()
             const html = htmlFor(id, state.readLang);
             if (u.shown !== html) { u.el.innerHTML = html; u.shown = html; }
@@ -289,13 +305,17 @@
         tok = k;
         const idx = plan.map(k);
         if (idx === plan.cur) return;
+        const cur = plan.words[idx];
+        let off = false;
+        if (cur) {                                       // mede ANTES de mudar classes: evita forçar layout a cada palavra
+            const r = cur.getBoundingClientRect();
+            off = r.top < 70 || r.bottom > window.innerHeight - 70;
+        }
         if (plan.words[plan.cur]) plan.words[plan.cur].classList.remove('now');
         plan.cur = idx;
-        const cur = plan.words[idx];
         if (cur) {
             cur.classList.add('now');
-            const r = cur.getBoundingClientRect();
-            if (r.top < 70 || r.bottom > window.innerHeight - 70) cur.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            if (off) cur.scrollIntoView({ block: 'center', behavior: scrollMode() });
         }
     }
 
@@ -315,7 +335,7 @@
         const el = queue[qi];
         el.classList.add('speaking');
         plan = buildPlan(el);
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.scrollIntoView({ behavior: scrollMode(), block: 'center' });
         const first = plan.tokens.length ? Math.min(plan.tokens.length - 1, Math.floor((fromFraction || 0) * plan.tokens.length)) : 0;
         speakFrom(first);
     }
@@ -499,7 +519,11 @@
     function nextUnit() {
         if (!playing) return;
         if (plan) { unwrapUnit(plan.id); plan = null; }
-        if (qi + 1 >= queue.length) { qi = 0; halt(); return; }
+        if (qi + 1 >= queue.length) {
+            qi = 0; halt(); resume = null;
+            postParent({ type: 'dd-chapter-end', page: pageKey });     // o leitor pode seguir para o próximo capítulo
+            return;
+        }
         startUnit(qi + 1, 0);
     }
 
@@ -520,12 +544,17 @@
         if (e.altKey || e.ctrlKey || e.metaKey || /^(input|textarea|select)$/i.test((e.target && e.target.tagName) || '')) return;
         if (playing && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1); }
     });
+    let resume = null;         // onde a narração parou: { id, frac } (o ▶ seguinte continua daí, se ainda estiver à vista)
+
     function halt() {
         playing = false;
         serial++;
         stopTimer();
         synth.cancel();
-        if (plan) { unwrapUnit(plan.id); plan = null; }
+        if (plan) {
+            resume = { id: plan.id, frac: plan.tokens.length ? Math.max(0, tok) / plan.tokens.length : 0 };
+            unwrapUnit(plan.id); plan = null;
+        }
         document.querySelectorAll('.speaking').forEach((x) => x.classList.remove('speaking'));
         report(false);
     }
@@ -535,8 +564,18 @@
         if (!queue.length) return;                       // página sem texto narrável (ex.: estatísticas)
         playing = true;
         report(true);
-        if (qi >= queue.length) qi = 0;
-        startUnit(qi, 0);
+        // Começa onde a pessoa está: continua da palavra em que parou (se ainda à vista) ou do 1º parágrafo visível.
+        const vh = window.innerHeight;
+        const visible = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 80 && r.top < vh - 40; };
+        let from = 0, frac = 0;
+        const ri = resume ? queue.findIndex((q) => q.dataset.id === resume.id) : -1;
+        if (ri >= 0 && visible(queue[ri])) { from = ri; frac = resume.frac; }
+        else if (window.scrollY > 40) {
+            const vi = queue.findIndex(visible);
+            from = vi >= 0 ? vi : (qi < queue.length ? qi : 0);
+        }
+        resume = null;
+        startUnit(from, frac);
     }
 
     // Recomeça a unidade atual (mudou idioma, voz ou velocidade) sem sair do lugar.
@@ -582,13 +621,14 @@
         if (d.type === 'typeface') root.dataset.face = d.value;
         if (d.type === 'margins') root.dataset.margin = d.value;
         if (d.type === 'align') root.dataset.align = d.value;
+        if (d.type === 'restore-pos') restorePos();
         if (d.type === 'readlang' && d.value !== state.readLang) {
             state.readLang = d.value === 'en' ? 'en' : 'pt';
-            applyReadLanguage();
+            if (state.readLang === 'en') needEn(() => applyReadLanguage()); else applyReadLanguage();
         }
         if (d.type === 'audiolang' && d.value !== state.audioLang) {
             state.audioLang = d.value === 'en' ? 'en' : 'pt';
-            refresh({ audioChanged: true });
+            if (state.audioLang === 'en') needEn(() => refresh({ audioChanged: true })); else refresh({ audioChanged: true });
         }
         if (d.type === 'voice' && d.value && LANG_TAG[d.value.lang]) {
             state.voices[d.value.lang] = d.value.name || '';
@@ -610,7 +650,8 @@
         let total = 0, seen = 0;
         const vh = window.innerHeight;
         units.forEach((u) => {
-            const w = (u.el.textContent.match(/\S+/g) || []).length;
+            if (u.nw == null) u.nw = (u.el.textContent.match(/\S+/g) || []).length;   // contado uma vez por idioma
+            const w = u.nw;
             if (!w) return;
             total += w;
             const r = u.el.getBoundingClientRect();
@@ -620,6 +661,31 @@
         return total ? seen / total : 0;
     }
 
+    /* Posição de leitura: guarda o id do 1º parágrafo à vista (estável entre telas e idiomas) para o leitor retomar. */
+    const POS_KEY = 'dd-pos';
+    const bornAt = performance.now();
+    function savePos() {
+        if (performance.now() - bornAt < 2500) return;          // dá tempo de o leitor pedir a retomada antes de sobrescrever
+        try {
+            const pos = JSON.parse(localStorage.getItem(POS_KEY) || '{}') || {};
+            if (window.scrollY < 60) delete pos[pageKey];
+            else {
+                let id = null;
+                for (const [uid, u] of units) { if (u.el.getBoundingClientRect().bottom > 60) { id = uid; break; } }
+                if (!id) return;
+                pos[pageKey] = id;
+            }
+            localStorage.setItem(POS_KEY, JSON.stringify(pos));
+        } catch (err) { /* sem armazenamento */ }
+    }
+    function restorePos() {
+        try {
+            const id = (JSON.parse(localStorage.getItem(POS_KEY) || '{}') || {})[pageKey];
+            const u = id && units.get(id);
+            if (u) u.el.scrollIntoView({ block: 'start', behavior: 'instant' });   // 'instant' ignora o scroll-behavior suave do CSS
+        } catch (err) { /* sem armazenamento */ }
+    }
+
     let pingTimer = null, pingKind = 'scroll';
     function ping(kind) {                               // kind: 'load' | 'scroll' | 'lang'
         if (kind === 'lang' || kind === 'load' || !pingTimer) pingKind = kind;
@@ -627,6 +693,7 @@
         pingTimer = setTimeout(() => {
             pingTimer = null;
             postParent({ type: 'dd-progress', page: pageKey, frac: readFraction(), kind: pingKind });
+            if (pingKind === 'scroll') savePos();
         }, 250);
     }
     window.addEventListener('scroll', () => ping('scroll'), { passive: true });

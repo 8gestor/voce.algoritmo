@@ -28,10 +28,11 @@ async function run(name) {
   await new Promise(function (r) { f.onload = r; });
   await wait(500);
   var w = f.contentWindow, d = f.contentDocument, key = name.replace(/\.html$/, '');
-  var units = d.querySelectorAll('[data-id]'), table = (w.DD_I18N || {})[key] || {};
+  var units = d.querySelectorAll('[data-id]'), table = {};
   var original = {}; units.forEach(function (u) { original[u.dataset.id] = u.innerHTML; });
   var ptWords = (visibleText(d).match(PT_WORDS) || []).length;
-  post(w, 'readlang', 'en'); await wait(400);
+  post(w, 'readlang', 'en'); await wait(600);       // a tradução EN é baixada sob demanda: só existe depois deste pedido
+  table = (w.DD_I18N || {})[key] || {};
   var swapped = 0, missing = 0, total = 0;
   units.forEach(function (u) {
     if (u.parentElement && u.parentElement.closest('[data-id]')) return;

@@ -13,21 +13,21 @@
 /* Papel */
 body.paper-mode .speaking { background: #F7F3E3 !important; }
 body.paper-mode .w.seg { background: #DCEFF7; }
- background: #9ED8F0; color: #0B1F2A; }
+body.paper-mode .w.now { background: #9ED8F0; color: #0B1F2A; }
 
 /* Terminal (neon) */
 body.dark-mode .speaking { background: rgba(0, 240, 255, 0.06) !important; box-shadow: none; }
 body.dark-mode .w.seg { background: rgba(255, 212, 0, 0.16); }
- background: #FFD400; color: #000; }
+body.dark-mode .w.now { background: #FFD400; color: #000; }
 
 /* Claro */
 body.light-mode .speaking { background: rgba(0, 0, 0, 0.04) !important; }
 body.light-mode .w.seg { background: rgba(255, 213, 74, 0.35); }
- background: #FFD54A; color: #111; }
+body.light-mode .w.now { background: #FFD54A; color: #111; }
 
 /* Sépia */
 body.sepia-mode .speaking { background: rgba(91, 70, 54, 0.08) !important; }
 body.sepia-mode .w.seg { background: rgba(181, 101, 29, 0.20); }
- background: #B5651D; color: #FFF8EC; }
+body.sepia-mode .w.now { background: #B5651D; color: #FFF8EC; }
 
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

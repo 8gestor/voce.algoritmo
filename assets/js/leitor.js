@@ -26,6 +26,10 @@ let settings = Object.assign({}, DEFAULTS);
 try { settings = Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { /* sem storage */ }
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignora */ } }
 
+const LAST_KEY = 'dd-last';      // último capítulo aberto (arquivo)
+let autoNext = false;            // true quando a narração acabou um capítulo e o próximo deve continuar sozinho
+let resumeOnce = null;           // arquivo cuja posição de leitura deve ser restaurada ao abrir o livro
+const prefetched = {};
 let currentIdx = 0;
 let labHud = null;           // dados do documento aberto no Estudo de Inglês (páginas, palavras, avanço)
 let inExtra = false;      // true quando a página aberta é uma ferramenta de `extras` (fora do livro)
@@ -327,6 +331,13 @@ function onProgress(d) {
         if (Math.abs(frac - from) <= 0.25) changed = creditRange(st, lang, from, frac);
     }
     seenAt[key] = frac;
+    if (frac > 0.7 && currentIdx < structure.length - 1) {          // adianta o próximo capítulo: a troca (ou a narração contínua) não espera a rede
+        const nf = structure[currentIdx + 1].f;
+        if (!prefetched[nf]) {
+            prefetched[nf] = true;
+            const l = document.createElement('link'); l.rel = 'prefetch'; l.href = nf; document.head.appendChild(l);
+        }
+    }
     if (changed) { statsDirty = true; updateHud(); }
 }
 function onListen(d) {
@@ -411,7 +422,14 @@ function init() {
     if (goExt) { location.replace(goExt.ext); return; }
     refreshControls();
     populateVoices();
-    if (start < 0 && startExtra >= 0) loadExtra(startExtra); else loadChapter(start >= 0 ? start : 0);
+    if (start < 0 && startExtra >= 0) { loadExtra(startExtra); return; }
+    let first = start;
+    if (first < 0 && !wanted) {                      // sem endereço pedido: continua de onde a pessoa parou
+        let last = ''; try { last = localStorage.getItem(LAST_KEY) || ''; } catch (e) { /* sem storage */ }
+        first = structure.findIndex((s) => s.f === last);
+    }
+    if (first >= 0 && (start >= 0 || !wanted)) resumeOnce = structure[first].f;
+    loadChapter(first >= 0 ? first : 0);
 }
 
 function loadChapter(idx) {
@@ -439,7 +457,16 @@ function loadChapter(idx) {
 
     renderRaioX();
     updateHud();
-    frame.onload = () => { syncAll(); };
+    const file = structure[idx].f;
+    try { localStorage.setItem(LAST_KEY, file); } catch (e) { /* sem storage */ }
+    frame.onload = () => {
+        syncAll();
+        if (resumeOnce === file) { resumeOnce = null; sendMsg('restore-pos'); }      // só ao abrir o livro: volta ao ponto em que parou
+        if (autoNext) {                                                              // narração seguiu do fim do capítulo anterior
+            autoNext = false;
+            setTimeout(() => { if (!ttsPlaying && !inExtra && structure[currentIdx].f === file) sendMsg('tts-toggle'); }, 350);
+        }
+    };
 }
 
 // Abre uma ferramenta de `extras` no mesmo quadro do leitor (sem barra de progresso nem estatísticas de capítulo).
@@ -514,6 +541,10 @@ window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'dd-lab-immersive') document.body.classList.toggle('imersivo', !!e.data.on);   // teleprompter: só a legenda na tela
     if (e.data && e.data.type === 'dd-set-option' && (e.data.key === 'readLang' || e.data.key === 'audioLang') && (e.data.value === 'pt' || e.data.value === 'en')) setOption(e.data.key, e.data.value);
     if (e.data && e.data.type === 'dd-lab-hud') { labHud = e.data.hud || null; if (inExtra) renderLabHud(); }
+    if (e.data && e.data.type === 'dd-chapter-end' && !inExtra && currentIdx < structure.length - 1 && e.data.page + '.html' === structure[currentIdx].f) {
+        autoNext = true;                                              // fim natural da narração: segue para o próximo capítulo
+        loadChapter(currentIdx + 1);
+    }
     if (e.data && e.data.type === 'dd-progress') onProgress(e.data);
     if (e.data && e.data.type === 'dd-listen') onListen(e.data);
     if (e.data && e.data.type === 'legend-swap') {
